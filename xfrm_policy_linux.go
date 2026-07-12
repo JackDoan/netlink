@@ -93,11 +93,12 @@ type XfrmPolicy struct {
 	Ifid     int
 	Mark     *XfrmMark
 	Tmpls    []XfrmPolicyTmpl
+	Offload  *XfrmOffload
 }
 
 func (p XfrmPolicy) String() string {
-	return fmt.Sprintf("{Dst: %v, Src: %v, Proto: %s, DstPort: %d, SrcPort: %d, Dir: %s, Priority: %d, Index: %d, Action: %s, Ifindex: %d, Ifid: %d, Mark: %s, Tmpls: %s}",
-		p.Dst, p.Src, p.Proto, p.DstPort, p.SrcPort, p.Dir, p.Priority, p.Index, p.Action, p.Ifindex, p.Ifid, p.Mark, p.Tmpls)
+	return fmt.Sprintf("{Dst: %v, Src: %v, Proto: %s, DstPort: %d, SrcPort: %d, Dir: %s, Priority: %d, Index: %d, Action: %s, Ifindex: %d, Ifid: %d, Mark: %s, Tmpls: %s, Offload: %v}",
+		p.Dst, p.Src, p.Proto, p.DstPort, p.SrcPort, p.Dir, p.Priority, p.Index, p.Action, p.Ifindex, p.Ifid, p.Mark, p.Tmpls, p.Offload)
 }
 
 func selFromPolicy(sel *nl.XfrmSelector, policy *XfrmPolicy) {
@@ -192,6 +193,14 @@ func (h *Handle) xfrmPolicyAddOrUpdate(policy *XfrmPolicy, nlProto int) error {
 	if policy.Ifid != 0 {
 		ifId := nl.NewRtAttr(nl.XFRMA_IF_ID, nl.Uint32Attr(uint32(policy.Ifid)))
 		req.AddData(ifId)
+	}
+
+	if policy.Offload != nil {
+		offload := nl.XfrmUserOffload{
+			Ifindex: int32(policy.Offload.Ifindex),
+			Flags:   policy.Offload.Flags,
+		}
+		req.AddData(nl.NewRtAttr(nl.XFRMA_OFFLOAD_DEV, offload.Serialize()))
 	}
 
 	_, err := req.Execute(unix.NETLINK_XFRM, 0)
@@ -364,6 +373,12 @@ func parseXfrmPolicy(m []byte, family int) (*XfrmPolicy, error) {
 			policy.Mark.Mask = mark.Mask
 		case nl.XFRMA_IF_ID:
 			policy.Ifid = int(native.Uint32(attr.Value))
+		case nl.XFRMA_OFFLOAD_DEV:
+			offload := nl.DeserializeXfrmUserOffload(attr.Value[:])
+			policy.Offload = &XfrmOffload{
+				Ifindex: int(offload.Ifindex),
+				Flags:   offload.Flags,
+			}
 		}
 	}
 

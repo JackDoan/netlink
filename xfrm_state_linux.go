@@ -99,6 +99,32 @@ func (r XfrmReplayState) String() string {
 		r.OSeq, r.Seq, r.BitMap)
 }
 
+// XFRM hardware-offload flags (struct xfrm_user_offload flags).
+const (
+	XFRM_OFFLOAD_IPV6    = nl.XFRM_OFFLOAD_IPV6
+	XFRM_OFFLOAD_INBOUND = nl.XFRM_OFFLOAD_INBOUND
+	XFRM_OFFLOAD_PACKET  = nl.XFRM_OFFLOAD_PACKET
+)
+
+// XfrmOffload requests hardware offload of a state or policy to a network
+// device, serialized as XFRMA_OFFLOAD_DEV (struct xfrm_user_offload).
+//
+// Flags is a combination of the XFRM_OFFLOAD_* constants:
+//
+//	packet mode needs XFRM_OFFLOAD_PACKET (on both the states and the policies)
+//	inbound states need XFRM_OFFLOAD_INBOUND
+//	IPv6 states set XFRM_OFFLOAD_IPV6.
+//
+// Crypto mode is the zero Flags value with a non-zero Ifindex.
+type XfrmOffload struct {
+	Ifindex int
+	Flags   uint8
+}
+
+func (o XfrmOffload) String() string {
+	return fmt.Sprintf("{Ifindex: %d, Flags: 0x%x}", o.Ifindex, o.Flags)
+}
+
 // XfrmState represents the state of an ipsec policy. It optionally
 // contains an XfrmStateAlgo for encryption and one for authentication.
 type XfrmState struct {
@@ -125,6 +151,7 @@ type XfrmState struct {
 	OSeqMayWrap   bool
 	Replay        *XfrmReplayState
 	Selector      *XfrmPolicy
+	Offload       *XfrmOffload
 }
 
 func (sa XfrmState) String() string {
@@ -275,7 +302,10 @@ func (h *Handle) xfrmStateAddOrUpdate(state *XfrmState, nlProto int) error {
 	msg := xfrmUsersaInfoFromXfrmState(state)
 
 	if state.ESN {
-		if state.ReplayWindow == 0 {
+		// A zero ReplayWindow is only valid when the state is hardware
+		// offloaded (the device manages replay); software ESN needs the
+		// replay context sized.
+		if state.ReplayWindow == 0 && state.Offload == nil {
 			return fmt.Errorf("ESN flag set without ReplayWindow")
 		}
 		msg.Flags |= nl.XFRM_STATE_ESN
@@ -352,6 +382,14 @@ func (h *Handle) xfrmStateAddOrUpdate(state *XfrmState, nlProto int) error {
 	if state.Pcpunum != nil {
 		pcpuNum := nl.NewRtAttr(nl.XFRMA_SA_PCPU, nl.Uint32Attr(uint32(*state.Pcpunum)))
 		req.AddData(pcpuNum)
+	}
+
+	if state.Offload != nil {
+		offload := nl.XfrmUserOffload{
+			Ifindex: int32(state.Offload.Ifindex),
+			Flags:   state.Offload.Flags,
+		}
+		req.AddData(nl.NewRtAttr(nl.XFRMA_OFFLOAD_DEV, offload.Serialize()))
 	}
 
 	_, err := req.Execute(unix.NETLINK_XFRM, 0)
@@ -473,6 +511,11 @@ func (h *Handle) xfrmStateGetOrDelete(state *XfrmState, nlProto int) (*XfrmState
 	if state.Ifid != 0 {
 		ifId := nl.NewRtAttr(nl.XFRMA_IF_ID, nl.Uint32Attr(uint32(state.Ifid)))
 		req.AddData(ifId)
+	}
+
+	if state.Pcpunum != nil {
+		pcpuNum := nl.NewRtAttr(nl.XFRMA_SA_PCPU, nl.Uint32Attr(uint32(*state.Pcpunum)))
+		req.AddData(pcpuNum)
 	}
 
 	resType := nl.XFRM_MSG_NEWSA
@@ -604,6 +647,12 @@ func parseXfrmState(m []byte, family int) (*XfrmState, error) {
 		case nl.XFRMA_SA_PCPU:
 			pcpuNum := native.Uint32(attr.Value)
 			state.Pcpunum = &pcpuNum
+		case nl.XFRMA_OFFLOAD_DEV:
+			offload := nl.DeserializeXfrmUserOffload(attr.Value[:])
+			state.Offload = &XfrmOffload{
+				Ifindex: int(offload.Ifindex),
+				Flags:   offload.Flags,
+			}
 		case nl.XFRMA_REPLAY_VAL:
 			if state.Replay == nil {
 				state.Replay = new(XfrmReplayState)

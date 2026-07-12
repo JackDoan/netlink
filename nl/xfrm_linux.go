@@ -99,6 +99,14 @@ const (
 	SizeofXfrmLifetimeCur = 0x20
 	SizeofXfrmId          = 0x18
 	SizeofXfrmMark        = 0x08
+	SizeofXfrmUserOffload = 0x08
+)
+
+// struct xfrm_user_offload flags
+const (
+	XFRM_OFFLOAD_IPV6    = 1
+	XFRM_OFFLOAD_INBOUND = 2
+	XFRM_OFFLOAD_PACKET  = 4
 )
 
 // Netlink groups
@@ -298,6 +306,29 @@ func DeserializeXfrmId(b []byte) *XfrmId {
 
 func (msg *XfrmId) Serialize() []byte {
 	return (*(*[SizeofXfrmId]byte)(unsafe.Pointer(msg)))[:]
+}
+
+// struct xfrm_user_offload {
+//	int		ifindex;
+//	__u8		flags;
+// };
+
+type XfrmUserOffload struct {
+	Ifindex int32
+	Flags   uint8
+	Pad     [3]byte
+}
+
+func (msg *XfrmUserOffload) Len() int {
+	return SizeofXfrmUserOffload
+}
+
+func DeserializeXfrmUserOffload(b []byte) *XfrmUserOffload {
+	return (*XfrmUserOffload)(unsafe.Pointer(&b[0:SizeofXfrmUserOffload][0]))
+}
+
+func (msg *XfrmUserOffload) Serialize() []byte {
+	return (*(*[SizeofXfrmUserOffload]byte)(unsafe.Pointer(msg)))[:]
 }
 
 type XfrmMark struct {
